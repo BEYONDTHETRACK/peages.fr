@@ -17,7 +17,7 @@ OPS = {  # réseau tarifaire -> opérateurs OSM compatibles
     'APRR': {'APRR'},
     'AREA': {'AREA', 'APRR'},
 }
-STOP = {'PEAGE', 'DE', 'DU', 'DES', 'LA', 'LE', 'LES', 'L', 'D', 'BARRIERE', 'GARE', 'ET', 'SUR', 'EN', 'A', 'AU', 'AUX', 'PV', 'BPV', 'ECHANGEUR'}
+STOP = {'ENTREE', 'SORTIE', 'F', 'PEAGE', 'DE', 'DU', 'DES', 'LA', 'LE', 'LES', 'L', 'D', 'BARRIERE', 'GARE', 'ET', 'SUR', 'EN', 'A', 'AU', 'AUX', 'PV', 'BPV', 'ECHANGEUR'}
 ABBR = {'ST': 'SAINT', 'STE': 'SAINTE', 'GD': 'GRAND', 'FAL': 'FALLAVIER', 'N': 'NORD', 'S': 'SUD', 'E': 'EST', 'O': 'OUEST', 'C': 'CENTRE', 'CTRE': 'CENTRE', 'LIM': 'LIMITE', 'CONC': 'CONCESSION'}
 
 def norm(s):
@@ -57,6 +57,7 @@ for e in osm:
     e['op'] = unicodedata.normalize('NFD', t.get('operator', '')).encode('ascii', 'ignore').decode().upper().strip()
     e['tok'] = norm(t.get('name') or t.get('operator:ref') or '')
     e['ref'] = (t.get('operator:ref') or '').strip()
+    e['hw'] = re.sub(r'\s+', '', (t.get('highway:ref') or '').upper())
 
 def dist(a, b):
     return math.hypot((a['lon'] - b['lon']) * 111 * math.cos(math.radians(a['lat'])), (a['lat'] - b['lat']) * 111)
@@ -69,7 +70,7 @@ for e in osm:
             c['pts'].append(e); break
     else:
         if not e['tok']: continue
-        clusters.append({'tok': e['tok'], 'op': e['op'], 'ref': e['ref'], 'name': e['t'].get('name') or e['ref'], 'pts': [e], 'refs': []})
+        clusters.append({'tok': e['tok'], 'op': e['op'], 'ref': e['ref'], 'name': e['t'].get('name') or e['ref'], 'pts': [e], 'refs': [], 'hw': e['hw']})
 
 report = {}
 for meta in index:
@@ -90,6 +91,44 @@ for meta in index:
         else:
             miss += 1; missing.append(name)
     report[r] = {'gares': len(t['gares']), 'trouvees': ok, 'manquantes': missing}
+
+# 2e passe (gares non trouvées) : même autoroute, ressemblance plus souple ;
+# 3e passe : nom d'échangeur OSM proche des gares déjà trouvées sur la même autoroute.
+J2 = [j for j in json.load(open(junc_path))] if junc_path else []
+for j in J2: j['tok'] = norm(j['t'].get('name') or '')
+for meta in index:
+    r = meta['reseau']; t = json.load(open(f"{tar_dir}/{meta['fichier']}"))
+    found = {ref['i'] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']}
+    pos_by_a = collections.defaultdict(list)
+    for c in clusters:
+        for ref in c['refs']:
+            if ref['r'] == meta['fichier']:
+                a = re.sub(r'\s+', '', (t['gares'][ref['i']].get('a') or '').upper()).rstrip('N')
+                if a: pos_by_a[a].append(c['pts'][0])
+    added = 0
+    for i, g in enumerate(t['gares']):
+        if i in found or g['n'].upper().startswith(('LIMITE', 'ORIGINE')) or ':' in g['n'] or '/' in g['n']: continue
+        a = re.sub(r'\s+', '', (g.get('a') or '').upper()).rstrip('N')
+        tok = norm(g['n'])
+        best, bs = None, 0
+        for c in clusters:
+            if not a or c['hw'] != a: continue
+            sc = score(tok, c['tok'])
+            if sc > bs: best, bs = c, sc
+        if best and bs >= 0.5:
+            best['refs'].append({'r': meta['fichier'], 'i': i}); added += 1; continue
+        near = pos_by_a.get(a, [])
+        if not near: continue
+        bj, bs = None, 0
+        for j in J2:
+            if not j['tok'] or j.get('lat') is None: continue
+            sc = score(tok, j['tok'])
+            if sc >= 0.67 and sc > bs and min(dist(j, q) for q in near) < 60: bj, bs = j, sc
+        if bj:
+            clusters.append({'tok': bj['tok'], 'op': '', 'ref': '', 'name': bj['t']['name'], 'pts': [bj], 'refs': [{'r': meta['fichier'], 'i': i}], 'hw': a, 'approx': True})
+            added += 1
+    report[r]['trouvees'] += added
+    report[r]['manquantes'] = [g['n'] for i, g in enumerate(t['gares']) if i not in {ref['i'] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']}]
 
 out = []
 for k, c in enumerate(clusters):
