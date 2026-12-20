@@ -37,7 +37,7 @@ export default function App() {
   return (
     <div className="app">
       <header className="top">
-        <img src="/brand/logo-blanc.svg" alt="peages.fr" height="32" />
+        <img src={import.meta.env.BASE_URL + 'brand/logo-blanc.svg'} alt="peages.fr" height="32" />
         <p>Payez moins cher vos péages, en coupant votre trajet en plusieurs tickets.</p>
       </header>
 

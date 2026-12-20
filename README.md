@@ -31,4 +31,4 @@ npm run build   # version de production dans app/dist
 - Itinéraire : BRouter (`VITE_BROUTER_URL` pour pointer vers notre propre serveur). Adresses : IGN Géoplateforme. Carte : MapLibre + OpenFreeMap.
 - Tarifs : `scripts/build_tarifs.py` convertit le CSV fusionné en `app/public/data/tarifs/*.json`.
 - Gares : `scripts/match_gares.py` relie les gares des grilles aux barrières de péage OpenStreetMap (© contributeurs OpenStreetMap, ODbL) → `app/public/data/gares.json`.
-- Déploiement : `.github/workflows/pages.yml` publie sur GitHub Pages à chaque push sur `main` (domaine `peages.fr` via `app/public/CNAME`).
+- Déploiement : `.github/workflows/pages.yml` publie sur GitHub Pages à chaque push sur `main` à l'adresse https://beyondthetrack.github.io/peages.fr/ (pour un domaine personnalisé : ajouter `app/public/CNAME` et retirer `BASE_PATH` du workflow).
