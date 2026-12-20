@@ -23,6 +23,7 @@ const RAYON_CANDIDAT = 1500 // m : une gare d'échangeur peut être à plus d'1 
 const RAYON_PASSE = 120 // m : la route traverse la gare
 const SECONDES_PAR_ARRET = 240 // sortir, payer, reprendre un ticket
 const TOL_PEAGE = 600 // m de route à péage tolérés hors ticket (bretelles)
+const APPROCHE_MAX = 15000 // m
 const COUVERT_MAX = 20000 // m couverts au plus de chaque côté d'une barrière de système ouvert
 
 /** Sélectionne les gares utilisables le long de l'itinéraire, triées dans l'ordre du trajet. */
@@ -58,7 +59,7 @@ function tollMeters(r: RouteResult, cum: number[], a: number, b: number, couvert
   return m
 }
 
-interface Edge { to: number; cost: number; prix: number; ticket?: Ticket; barrieres?: Ticket[]; inconnuM: number; arret: boolean }
+interface Edge { to: number; cost: number; prix: number; ticket?: Ticket; barrieres?: Ticket[]; inconnuM: number; arret: boolean; approche?: boolean }
 
 /**
  * Optimisation multi-tickets : plus court chemin dans un graphe orienté acyclique.
@@ -83,7 +84,10 @@ export function optimiser(r: RouteResult, cands: Candidat[], cum: number[], rese
       const fixe = bar.reduce((s, x) => s + x.prix, 0)
       const tks = bar.map((x) => ({ de: x.c, a: x.c, reseau: x.reseau, prix: x.prix, barriere: true }))
       // Passage sans ticket : gratuit, ou tronçon sans tarif connu (pénalisé dans resoudre).
-      edges[i].push({ to: j, cost: fixe, prix: fixe, inconnuM: tm <= TOL_PEAGE ? 0 : tm, arret: false, barrieres: tks })
+      // Quelques km marqués « à péage » par l'IGN juste avant/après une barrière pleine voie :
+      // en pratique l'approche de la barrière, déjà payée par le ticket. Pénalisés pour le calcul, pas affichés.
+      const approche = tm <= APPROCHE_MAX && !!(a.c?.passe || b.c?.passe)
+      edges[i].push({ to: j, cost: fixe, prix: fixe, inconnuM: tm <= TOL_PEAGE ? 0 : tm, arret: false, barrieres: tks, approche })
       if (!a.c || !b.c) continue
       for (const ra of a.c.gare.refs) {
         const rb = b.c.gare.refs.find((x) => x.r === ra.r)
@@ -139,7 +143,7 @@ function resoudre(nodes: { at: number; c?: Candidat }[], edges: Edge[][], penali
     if (e.barrieres?.length) tickets.unshift(...e.barrieres)
     totalPrix += e.prix
     if (e.arret) { arrets++; tempsPerdu += SECONDES_PAR_ARRET + (2 * (nodes[e.from].c?.dist ?? 0)) / 13 }
-    inconnu += e.inconnuM
+    if (!e.approche) inconnu += e.inconnuM
   }
   return { tickets, total: Math.round(totalPrix * 100) / 100, arrets, tempsPerdu, kmInconnus: Math.round(inconnu / 100) / 10 }
 }
@@ -158,8 +162,10 @@ function barrieresOuvertes(r: RouteResult, cum: number[], cands: Candidat[], res
       if (p == null) continue
       const [lo, hi] = tronconAutour(r, cum, c.at)
       // Le système ouvert s'arrête à la gare voisine (souvent le début d'un système fermé).
-      const avant = cands.filter((x) => x.at < c.at - 50).map((x) => x.at)
-      const apres = cands.filter((x) => x.at > c.at + 50).map((x) => x.at)
+      // On ignore les autres barrières ouvertes et les gares collées à celle-ci (doublons OSM).
+      const bornes = cands.filter((x) => Math.abs(x.at - c.at) > 2000 && !estOuverte(x, reseaux))
+      const avant = bornes.filter((x) => x.at < c.at).map((x) => x.at)
+      const apres = bornes.filter((x) => x.at > c.at).map((x) => x.at)
       const g = Math.max(lo, c.at - COUVERT_MAX, avant.length ? Math.max(...avant) : -Infinity)
       const d = Math.min(hi, c.at + COUVERT_MAX, apres.length ? Math.min(...apres) : Infinity)
       out.push({ c, prix: p, reseau: t.reseau, tronçon: [g, d] })
@@ -177,4 +183,12 @@ function tronconAutour(r: RouteResult, cum: number[], at: number): [number, numb
   while (lo > 1 && r.tollMask[lo - 1]) lo--
   while (hi < r.line.length - 1 && r.tollMask[hi + 1]) hi++
   return [cum[lo - 1], cum[hi]]
+}
+
+function estOuverte(c: Candidat, reseaux: Map<string, ReseauTarifs>): boolean {
+  return c.gare.refs.some((ref) => {
+    const t = reseaux.get(ref.r)
+    const so = t ? t.gares.findIndex((g) => g.n === 'Système Ouvert') : -1
+    return so >= 0 && t!.p[`${ref.i},${so}`] != null
+  })
 }
