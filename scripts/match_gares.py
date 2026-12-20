@@ -1,0 +1,103 @@
+"""Relie les gares des grilles tarifaires aux barrières de péage OpenStreetMap.
+
+Entrées : app/public/data/tarifs/*.json (grilles) et le JSON OSM des barrier=toll_booth.
+Sortie  : app/public/data/gares.json  [{id, nom, lat, lon, refs:[{r, i}], jonction}]
+           + un rapport des gares non trouvées.
+Données OSM © contributeurs OpenStreetMap, licence ODbL.
+"""
+import json, re, sys, unicodedata, math, collections
+
+tar_dir, osm_path, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+index = json.load(open(f"{tar_dir}/index.json"))
+
+OPS = {  # réseau tarifaire -> opérateurs OSM compatibles
+    'ASF': {'ASF', 'AUTOROUTES DU SUD DE LA FRANCE', 'VINCI', 'VINCI AUTOROUTES'},
+    'Escota': {'ESCOTA', 'VINCI', 'VINCI AUTOROUTES'},
+    'Cofiroute/Arcour': {'COFIROUTE', 'ARCOUR', 'VINCI', 'VINCI AUTOROUTES'},
+    'APRR': {'APRR'},
+    'AREA': {'AREA', 'APRR'},
+}
+STOP = {'PEAGE', 'DE', 'DU', 'DES', 'LA', 'LE', 'LES', 'L', 'D', 'BARRIERE', 'GARE', 'ET', 'SUR', 'EN', 'A', 'AU', 'AUX', 'PV', 'BPV', 'ECHANGEUR'}
+ABBR = {'ST': 'SAINT', 'STE': 'SAINTE', 'GD': 'GRAND', 'FAL': 'FALLAVIER', 'N': 'NORD', 'S': 'SUD', 'E': 'EST', 'O': 'OUEST', 'C': 'CENTRE', 'CTRE': 'CENTRE', 'LIM': 'LIMITE', 'CONC': 'CONCESSION'}
+
+def norm(s):
+    s = unicodedata.normalize('NFD', s or '').encode('ascii', 'ignore').decode().upper()
+    s = re.sub(r'\(LIM[^)]*\)', ' ', s).replace('S/', 'SUR ')
+    s = re.sub(r"[^A-Z0-9]+", ' ', s)
+    toks = [ABBR.get(t, t) for t in s.split()]
+    return [t for t in toks if t not in STOP]
+
+def score(a, b):
+    A, B = set(a), set(b)
+    if not A or not B: return 0
+    inter = len(A & B)
+    if inter == 0:
+        # préfixes (abréviations type "CHAMBERY" / "CHAMB")
+        inter = sum(1 for x in A for y in B if len(x) >= 4 and len(y) >= 4 and (x.startswith(y) or y.startswith(x))) * 0.8
+    return inter / max(len(A), len(B))
+
+osm = [e for e in json.load(open(osm_path)) if e.get('lat') is not None]
+junc_path = sys.argv[4] if len(sys.argv) > 4 else None
+if junc_path:
+    # Barrière sans nom : on emprunte le nom de l'échangeur OSM le plus proche (moins de 2,5 km).
+    J = [j for j in json.load(open(junc_path)) if j.get('lat') is not None and j['t'].get('name')]
+    grid = collections.defaultdict(list)
+    for j in J: grid[(round(j['lat'], 1), round(j['lon'], 1))].append(j)
+    for e in osm:
+        if e['t'].get('name'): continue
+        best, bd = None, 2.5
+        for dy in (-0.1, 0, 0.1):
+            for dx in (-0.1, 0, 0.1):
+                for j in grid[(round(e['lat'] + dy, 1), round(e['lon'] + dx, 1))]:
+                    d = math.hypot((j['lon'] - e['lon']) * 111 * math.cos(math.radians(e['lat'])), (j['lat'] - e['lat']) * 111)
+                    if d < bd: best, bd = j, d
+        if best: e['t'] = {**e['t'], 'name': best['t']['name']}
+for e in osm:
+    t = e['t']
+    e['op'] = unicodedata.normalize('NFD', t.get('operator', '')).encode('ascii', 'ignore').decode().upper().strip()
+    e['tok'] = norm(t.get('name') or t.get('operator:ref') or '')
+    e['ref'] = (t.get('operator:ref') or '').strip()
+
+def dist(a, b):
+    return math.hypot((a['lon'] - b['lon']) * 111 * math.cos(math.radians(a['lat'])), (a['lat'] - b['lat']) * 111)
+
+# Regroupe les barrières OSM d'une même gare (même nom, à moins de 3 km) en un point.
+clusters = []
+for e in osm:
+    for c in clusters:
+        if e['tok'] and c['tok'] == e['tok'] and dist(c['pts'][0], e) < 4:
+            c['pts'].append(e); break
+    else:
+        if not e['tok']: continue
+        clusters.append({'tok': e['tok'], 'op': e['op'], 'ref': e['ref'], 'name': e['t'].get('name') or e['ref'], 'pts': [e], 'refs': []})
+
+report = {}
+for meta in index:
+    r = meta['reseau']; t = json.load(open(f"{tar_dir}/{meta['fichier']}"))
+    ok = miss = 0; missing = []
+    for i, g in enumerate(t['gares']):
+        name = g['n']; tok = norm(re.sub(r'^A\d+\s*:', '', name)); code = (g.get('c') or '').strip()
+        best, bs = None, 0
+        for c in clusters:
+            opok = c['op'] in OPS[r] or c['op'] == ''
+            if code and c['ref'] == code and opok and r == 'AREA':
+                best, bs = c, 2; break
+            s = score(tok, c['tok'])
+            if not opok: s *= 0.9
+            if s > bs: best, bs = c, s
+        if best and bs >= 0.67:
+            best['refs'].append({'r': meta['fichier'], 'i': i}); ok += 1
+        else:
+            miss += 1; missing.append(name)
+    report[r] = {'gares': len(t['gares']), 'trouvees': ok, 'manquantes': missing}
+
+out = []
+for k, c in enumerate(clusters):
+    if not c['refs']: continue
+    lat = sum(p['lat'] for p in c['pts']) / len(c['pts']); lon = sum(p['lon'] for p in c['pts']) / len(c['pts'])
+    out.append({'id': c['pts'][0]['id'], 'nom': c['name'], 'lat': round(lat, 6), 'lon': round(lon, 6),
+                'pts': [[round(p['lon'], 6), round(p['lat'], 6)] for p in c['pts']], 'refs': c['refs']})
+json.dump(out, open(out_path, 'w'), ensure_ascii=False, separators=(',', ':'))
+for r, v in report.items():
+    print(f"{r}: {v['trouvees']}/{v['gares']} trouvées. Manquantes (extrait) : {v['manquantes'][:25]}")
+print('gares écrites', len(out))
