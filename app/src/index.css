@@ -64,3 +64,7 @@ input[type=text]:focus, select:focus { outline: none; border-color: var(--bleu);
 .how ol { padding-left: 20px; margin: 8px 0 0; line-height: 1.55; color: var(--gris); }
 footer { text-align: center; font-size: .75rem; color: var(--gris); padding: 16px; }
 @media (min-width: 720px) { .plans { grid-template-columns: repeat(4, 1fr); } .top { padding-left: calc(50% - 280px); } }
+.gate { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--nuit); }
+.gate .card { width: 100%; max-width: 380px; }
+.gate h1 { margin-top: 16px; }
+.gate p { color: var(--gris); }
