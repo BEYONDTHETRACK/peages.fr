@@ -1,4 +1,4 @@
-# PEAGE 4 FREE
+# PEAGES.fr
 
 Application mobile pour aider les usagers des autoroutes françaises, particuliers comme professionnels, à réduire leurs coûts de péage.
 
