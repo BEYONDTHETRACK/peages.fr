@@ -1,4 +1,4 @@
-import type { LngLat } from './geo'
+import { haversine, type LngLat } from './geo'
 
 export interface RouteResult {
   line: LngLat[]
@@ -13,10 +13,44 @@ export interface RouteResult {
 /** Point d'accès BRouter. Remplaçable par notre propre serveur via VITE_BROUTER_URL. */
 const BROUTER = import.meta.env.VITE_BROUTER_URL || 'https://brouter.de/brouter'
 
+/** Au-delà de cette distance à vol d'oiseau, le serveur BRouter public refuse souvent le calcul. */
+const LEG_MAX_M = 180_000
+
 export async function route(from: LngLat, to: LngLat, opts: { avoidTolls?: boolean } = {}): Promise<RouteResult> {
+  let points: LngLat[] = [from, to]
+  if (haversine(from, to) > LEG_MAX_M) points = await viaPoints(from, to, !!opts.avoidTolls)
+  return brouter(points, !!opts.avoidTolls)
+}
+
+/**
+ * Trajet long : on demande le tracé complet à l'IGN (Géoplateforme, sans limite de distance),
+ * puis on en extrait des points de passage tous les ~150 km pour que BRouter calcule des tronçons courts.
+ */
+async function viaPoints(from: LngLat, to: LngLat, avoidTolls: boolean): Promise<LngLat[]> {
+  const u = new URL('https://data.geopf.fr/navigation/itineraire')
+  u.search = new URLSearchParams({
+    resource: 'bdtopo-osrm', profile: 'car', optimization: 'fastest', geometryFormat: 'geojson',
+    getSteps: 'false', getBbox: 'false', start: `${from[0]},${from[1]}`, end: `${to[0]},${to[1]}`,
+  }).toString()
+  if (avoidTolls) u.searchParams.set('constraints', JSON.stringify({ constraintType: 'banned', key: 'waytype', operator: '=', value: 'autoroute' }))
+  const r = await fetch(u)
+  if (!r.ok) throw new Error(`Calcul d'itinéraire impossible pour le moment (IGN ${r.status}). Réessayez dans un instant.`)
+  const line: LngLat[] = (await r.json()).geometry.coordinates
+  const pts: LngLat[] = [from]
+  let acc = 0
+  for (let i = 1; i < line.length; i++) {
+    acc += haversine(line[i - 1], line[i])
+    if (acc >= 150_000) { pts.push(line[i]); acc = 0 }
+  }
+  if (pts.length > 1 && haversine(pts[pts.length - 1], to) < 40_000) pts.pop()
+  pts.push(to)
+  return pts
+}
+
+async function brouter(points: LngLat[], avoidTolls: boolean): Promise<RouteResult> {
   // car-vario lit le tag toll d'OSM (car-fast l'ignore et ne le renvoie pas dans WayTags).
-  const params = `&profile=car-vario&profile:vmax=130&profile:avoid_toll=${opts.avoidTolls ? 1 : 0}`
-  const lonlats = `${from[0].toFixed(6)},${from[1].toFixed(6)}|${to[0].toFixed(6)},${to[1].toFixed(6)}`
+  const params = `&profile=car-vario&profile:vmax=130&profile:avoid_toll=${avoidTolls ? 1 : 0}`
+  const lonlats = points.map((p) => `${p[0].toFixed(6)},${p[1].toFixed(6)}`).join('|')
   const url = `${BROUTER}?lonlats=${lonlats}${params}&alternativeidx=0&format=geojson`
   const r = await fetch(url)
   if (!r.ok) {
