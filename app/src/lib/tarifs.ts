@@ -3,7 +3,7 @@ import type { Classe } from './vehicles'
 export interface ReseauTarifs { reseau: string; date: string; gares: { n: string; c: string | null; a: string | null }[]; p: Record<string, (number | null)[]> }
 export interface GareRef { r: string; i: number }
 /** Gare de péage géolocalisée (OSM) reliée à une ou plusieurs grilles tarifaires. */
-export interface Gare { id: string; nom: string; lat: number; lon: number; refs: GareRef[]; jonction?: boolean }
+export interface Gare { id: string; nom: string; lat: number; lon: number; refs: GareRef[]; jonction?: boolean; pts?: [number, number][]; approx?: boolean }
 
 const cache = new Map<string, Promise<ReseauTarifs>>()
 const base = import.meta.env.BASE_URL + 'data/'

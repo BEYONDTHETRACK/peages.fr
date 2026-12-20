@@ -20,10 +20,11 @@ export interface Plan {
 }
 
 const RAYON_CANDIDAT = 1500 // m : une gare d'échangeur peut être à plus d'1 km de l'axe
-const RAYON_PASSE = 120 // m : la route traverse la gare
+const RAYON_PASSE = 120 // m : gare au bord de la route (approche d'une barrière)
+const SUR_CHAUSSEE = 25 // m : cabine sur la chaussée empruntée
 const SECONDES_PAR_ARRET = 240 // sortir, payer, reprendre un ticket
 const TOL_PEAGE = 600 // m de route à péage tolérés hors ticket (bretelles)
-const APPROCHE_MAX = 15000 // m
+const APPROCHE_MAX = 20000 // m
 const COUVERT_MAX = 20000 // m couverts au plus de chaque côté d'une barrière de système ouvert
 
 /** Sélectionne les gares utilisables le long de l'itinéraire, triées dans l'ordre du trajet. */
@@ -34,7 +35,7 @@ export function candidats(r: RouteResult, gares: Gare[]): { list: Candidat[]; cu
   for (const g of gares) {
     if (g.lon < w - 0.03 || g.lon > e + 0.03 || g.lat < s - 0.02 || g.lat > n + 0.02) continue
     const pr = project(r.line, cum, [g.lon, g.lat])
-    if (pr.dist <= RAYON_CANDIDAT) list.push({ gare: g, at: pr.at, dist: pr.dist, passe: pr.dist <= RAYON_PASSE })
+    if (pr.dist <= RAYON_CANDIDAT) list.push({ gare: g, at: pr.at, dist: pr.dist, passe: traverse(r, cum, g, pr.dist) })
   }
   list.sort((a, b) => a.at - b.at)
   return { list, cum }
@@ -44,6 +45,17 @@ function bboxOf(line: LngLat[]) {
   let w = 180, s = 90, e = -180, n = -90
   for (const [x, y] of line) { if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y }
   return [w, s, e, n]
+}
+
+/**
+ * La route traverse-t-elle la gare (barrière pleine voie) ? Une gare de sortie a ses cabines
+ * de part et d'autre de l'autoroute : leur centre tombe sur l'axe mais aucune cabine n'est dessus.
+ */
+function traverse(r: RouteResult, cum: number[], g: Gare, dist: number): boolean {
+  if (g.approx) return false // position d'échangeur, pas de cabines connues
+  const pts = g.pts?.length ? g.pts : [[g.lon, g.lat] as [number, number]]
+  // Barrière pleine voie : une cabine (un nœud OSM par sens) est sur la chaussée empruntée.
+  return dist <= RAYON_CANDIDAT && pts.some((p) => project(r.line, cum, p as LngLat).dist <= SUR_CHAUSSEE)
 }
 
 /** Mètres de route à péage entre deux abscisses. */
@@ -86,7 +98,7 @@ export function optimiser(r: RouteResult, cands: Candidat[], cum: number[], rese
       // Passage sans ticket : gratuit, ou tronçon sans tarif connu (pénalisé dans resoudre).
       // Quelques km marqués « à péage » par l'IGN juste avant/après une barrière pleine voie :
       // en pratique l'approche de la barrière, déjà payée par le ticket. Pénalisés pour le calcul, pas affichés.
-      const approche = tm <= APPROCHE_MAX && !!(a.c?.passe || b.c?.passe)
+      const approche = tm <= APPROCHE_MAX && !!(a.c?.passe || b.c?.passe || (a.c && a.c.dist <= RAYON_PASSE) || (b.c && b.c.dist <= RAYON_PASSE))
       edges[i].push({ to: j, cost: fixe, prix: fixe, inconnuM: tm <= TOL_PEAGE ? 0 : tm, arret: false, barrieres: tks, approche })
       if (!a.c || !b.c) continue
       for (const ra of a.c.gare.refs) {
@@ -122,12 +134,16 @@ function resoudre(nodes: { at: number; c?: Candidat }[], edges: Edge[][], penali
   for (let i = 0; i < N; i++) {
     if (best[i] === Infinity) continue
     for (const e of edges[i]) {
-      let arret = false
+      let arret = false, changement = false
       if (e.ticket && enTicket[i]) {
         const c = nodes[i].c!
         arret = !c.passe && !c.gare.jonction
+        changement = !arret
       }
-      const cost = best[i] + e.cost + (arret ? penalite : 0) + (e.inconnuM / 1000) * 50 + (e.ticket ? 0.001 : 0)
+      // Profil direct : on garde le ticket unique de la grille quand il existe, même si une barrière
+      // traversée permettrait d'en changer (on ne veut pas annoncer un « direct » moins cher que la grille).
+      const garde = changement && penalite >= 1000 ? 20 : 0
+      const cost = best[i] + e.cost + (arret ? penalite : 0) + garde + (e.inconnuM / 1000) * 50 + (e.ticket ? 0.001 : 0)
       if (cost < best[e.to] - 1e-9) {
         best[e.to] = cost
         prev[e.to] = { ...e, from: i, arret }
@@ -157,8 +173,9 @@ function barrieresOuvertes(r: RouteResult, cum: number[], cands: Candidat[], res
       const t = reseaux.get(ref.r)
       if (!t) continue
       const so = t.gares.findIndex((g) => g.n === 'Système Ouvert')
-      if (so < 0) continue
-      const p = prix(t, ref.i, so, classe)
+      let p = so >= 0 ? prix(t, ref.i, so, classe) : null
+      // Barrière décrite dans la grille comme un trajet entre deux noms d'une même gare (ex. Bénesse ↔ Saint-Geours, A63).
+      if (p == null) for (const autre of c.gare.refs) if (autre.r === ref.r && autre.i !== ref.i) p ??= prix(t, ref.i, autre.i, classe)
       if (p == null) continue
       const [lo, hi] = tronconAutour(r, cum, c.at)
       // Le système ouvert s'arrête à la gare voisine (souvent le début d'un système fermé).

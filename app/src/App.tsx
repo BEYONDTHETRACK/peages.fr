@@ -86,7 +86,7 @@ export default function App() {
             )}
             <p className="hint">
               Tarifs indicatifs en vigueur depuis le {res.dateTarifs ? new Date(res.dateTarifs).toLocaleDateString('fr-FR') : '—'}, d'après les grilles publiées par les sociétés d'autoroutes.
-              Le prix réel peut varier (badge, abonnements, travaux). Pas encore couvert : Sanef, SAPN et quelques petites concessions.
+              Le prix réel peut varier (badge, abonnements, travaux). Pas encore couvert : l'A13 Paris–Normandie (SAPN), l'A65, l'A150, l'A41 nord, les tunnels et le viaduc de Millau.
             </p>
           </section>
         )}

@@ -33,5 +33,47 @@
   "date": "2026-02-01",
   "gares": 51,
   "trajets": 955
+ },
+ {
+  "reseau": "Sanef",
+  "fichier": "sanef.json",
+  "date": "2026-02-01",
+  "gares": 97,
+  "trajets": 2731
+ },
+ {
+  "reseau": "SAPN",
+  "fichier": "sapn.json",
+  "date": "2026-02-01",
+  "gares": 30,
+  "trajets": 312
+ },
+ {
+  "reseau": "A43 Maurienne",
+  "fichier": "a43-maurienne.json",
+  "date": "2026-02-01",
+  "gares": 17,
+  "trajets": 192
+ },
+ {
+  "reseau": "A28 Rouen-Alençon",
+  "fichier": "a28-rouen-alencon.json",
+  "date": "2026-02-01",
+  "gares": 7,
+  "trajets": 42
+ },
+ {
+  "reseau": "A40 Autoroute Blanche",
+  "fichier": "a40-autoroute-blanche.json",
+  "date": "2026-02-01",
+  "gares": 11,
+  "trajets": 20
+ },
+ {
+  "reseau": "Atlandes",
+  "fichier": "atlandes.json",
+  "date": "2026-02-01",
+  "gares": 3,
+  "trajets": 2
  }
 ]

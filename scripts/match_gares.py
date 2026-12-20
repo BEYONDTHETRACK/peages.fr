@@ -15,7 +15,18 @@ OPS = {  # réseau tarifaire -> opérateurs OSM compatibles
     'Escota': {'ESCOTA', 'VINCI', 'VINCI AUTOROUTES'},
     'Cofiroute/Arcour': {'COFIROUTE', 'ARCOUR', 'VINCI', 'VINCI AUTOROUTES'},
     'APRR': {'APRR'},
-    'AREA': {'AREA', 'APRR'},
+    'AREA': {'AREA', 'APRR', 'AREA'},
+    'Sanef': {'SANEF'},
+    'SAPN': {'SAPN', 'SANEF'},
+    'A28 Rouen-Alençon': {'ALIS'},
+    'A40 Autoroute Blanche': {'ATMB'},
+    'A43 Maurienne': {'SFTRF'},
+    'Atlandes': {'ATLANDES'},
+}
+# Gares de grille dont le nom diffère de la barrière OSM (vérifié sur carte).
+ALIAS = {
+    'A40 Autoroute Blanche': {'SCIENTRIER': 'Péage de Nangy'},
+    'ASF': {'ST GEOURS DE MAREMNE': 'Péage de Bénesse-Maremne'},
 }
 STOP = {'ENTREE', 'SORTIE', 'F', 'PEAGE', 'DE', 'DU', 'DES', 'LA', 'LE', 'LES', 'L', 'D', 'BARRIERE', 'GARE', 'ET', 'SUR', 'EN', 'A', 'AU', 'AUX', 'PV', 'BPV', 'ECHANGEUR'}
 ABBR = {'ST': 'SAINT', 'STE': 'SAINTE', 'GD': 'GRAND', 'FAL': 'FALLAVIER', 'N': 'NORD', 'S': 'SUD', 'E': 'EST', 'O': 'OUEST', 'C': 'CENTRE', 'CTRE': 'CENTRE', 'LIM': 'LIMITE', 'CONC': 'CONCESSION'}
@@ -59,6 +70,17 @@ for e in osm:
     e['ref'] = (t.get('operator:ref') or '').strip()
     e['hw'] = re.sub(r'\s+', '', (t.get('highway:ref') or '').upper())
 
+def variantes(name):
+    """Formes d'un nom de gare de grille : sans « A8: », « N°12 », « / A131 », « (A29) », et le nom entre parenthèses."""
+    base = re.sub(r'^A\d+\s*:', '', name)
+    par = re.findall(r'\(([^)]*)\)', base)
+    base = re.sub(r'\([^)]*\)', ' ', base)
+    base = re.sub(r'N°\s*\d+', ' ', base)
+    base = re.sub(r'/\s*A\d+\b', ' ', base)
+    out = [base] + [re.sub(r"(?i)^p[ée]age\s+(de|d')\s*", '', p) for p in par if not re.fullmatch(r'\s*A\d+\s*', p)]
+    out += [x for x in re.split(r'[/,]', base) if x.strip() and x.strip() != base.strip()]
+    return [x for x in out if x.strip()]
+
 def dist(a, b):
     return math.hypot((a['lon'] - b['lon']) * 111 * math.cos(math.radians(a['lat'])), (a['lat'] - b['lat']) * 111)
 
@@ -77,13 +99,19 @@ for meta in index:
     r = meta['reseau']; t = json.load(open(f"{tar_dir}/{meta['fichier']}"))
     ok = miss = 0; missing = []
     for i, g in enumerate(t['gares']):
-        name = g['n']; tok = norm(re.sub(r'^A\d+\s*:', '', name)); code = (g.get('c') or '').strip()
+        name = g['n']; code = (g.get('c') or '').strip()
+        toks = [norm(x) for x in variantes(name)]
+        alias = ALIAS.get(r, {}).get(name)
+        if alias:
+            c = next((c for c in clusters if c['name'] == alias), None)
+            if c:
+                c['refs'].append({'r': meta['fichier'], 'i': i}); ok += 1; continue
         best, bs = None, 0
         for c in clusters:
             opok = c['op'] in OPS[r] or c['op'] == ''
             if code and c['ref'] == code and opok and r == 'AREA':
                 best, bs = c, 2; break
-            s = score(tok, c['tok'])
+            s = max(score(tk, c['tok']) for tk in toks)
             if not opok: s *= 0.9
             if s > bs: best, bs = c, s
         if best and bs >= 0.67:
@@ -130,12 +158,37 @@ for meta in index:
     report[r]['trouvees'] += added
     report[r]['manquantes'] = [g['n'] for i, g in enumerate(t['gares']) if i not in {ref['i'] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']}]
 
+# 4e passe (grilles sans n° d'autoroute : Sanef, SAPN…) : échangeur OSM de même nom (et même n° de sortie
+# si la grille le donne), à moins de 80 km d'une gare déjà trouvée sur le même réseau.
+for meta in index:
+    r = meta['reseau']; t = json.load(open(f"{tar_dir}/{meta['fichier']}"))
+    found = {ref['i'] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']}
+    near = [c['pts'][0] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']]
+    if not near: continue
+    added = 0
+    for i, g in enumerate(t['gares']):
+        if i in found or g['n'] == 'Système Ouvert' or g['n'].upper().startswith(('LIMITE', 'ORIGINE')): continue
+        num = re.findall(r'N°\s*(\d+(?:\.\d+)?)', g['n'])
+        toks = [norm(x) for x in variantes(g['n'])]
+        bj, bs = None, 0
+        for j in J2:
+            if not j['tok'] or j.get('lat') is None: continue
+            sc = max(score(tk, j['tok']) for tk in toks)
+            if sc < 0.67: continue
+            if num and (j['t'].get('ref') or '').strip() == num[0]: sc += 0.5
+            if sc > bs and min(dist(j, q) for q in near) < 80: bj, bs = j, sc
+        if bj:
+            clusters.append({'tok': bj['tok'], 'op': '', 'ref': '', 'name': bj['t']['name'], 'pts': [bj], 'refs': [{'r': meta['fichier'], 'i': i}], 'hw': '', 'approx': True})
+            added += 1
+    report[r]['trouvees'] += added
+    report[r]['manquantes'] = [g['n'] for i, g in enumerate(t['gares']) if i not in {ref['i'] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']}]
+
 out = []
 for k, c in enumerate(clusters):
     if not c['refs']: continue
     lat = sum(p['lat'] for p in c['pts']) / len(c['pts']); lon = sum(p['lon'] for p in c['pts']) / len(c['pts'])
     out.append({'id': c['pts'][0]['id'], 'nom': c['name'], 'lat': round(lat, 6), 'lon': round(lon, 6),
-                'pts': [[round(p['lon'], 6), round(p['lat'], 6)] for p in c['pts']], 'refs': c['refs']})
+                'pts': [[round(p['lon'], 6), round(p['lat'], 6)] for p in c['pts']], 'refs': c['refs'], **({'approx': True} if c.get('approx') else {})})
 json.dump(out, open(out_path, 'w'), ensure_ascii=False, separators=(',', ':'))
 for r, v in report.items():
     print(f"{r}: {v['trouvees']}/{v['gares']} trouvées. Manquantes (extrait) : {v['manquantes'][:25]}")
