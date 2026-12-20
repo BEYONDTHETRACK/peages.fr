@@ -31,13 +31,26 @@ export async function route(from: LngLat, to: LngLat, opts: { avoidTolls?: boole
   return opts.avoidTolls ? ignSansAutoroute(from, to) : ignPeages(from, to)
 }
 
-async function ignFetch(params: Record<string, string>, extra: [string, string][] = []) {
+async function ignTry(params: Record<string, string>, extra: [string, string][] = []): Promise<any | null> {
   const u = new URL(IGN)
   u.search = new URLSearchParams({ profile: 'car', optimization: 'fastest', geometryFormat: 'geojson', getBbox: 'false', ...params }).toString()
   for (const [k, v] of extra) u.searchParams.append(k, v)
-  const r = await fetch(u)
-  const j = await r.json().catch(() => ({}))
-  if (!r.ok || !j.geometry) throw new Error(`Calcul d'itinéraire impossible pour le moment${j.message ? ' : ' + j.message : ''}. Réessayez dans un instant.`)
+  const r = await fetch(u).catch(() => null)
+  const j = r ? await r.json().catch(() => ({})) : {}
+  return r?.ok && j.geometry ? j : null
+}
+
+const ECHEC = "Calcul d'itinéraire impossible pour le moment. Réessayez dans un instant."
+
+async function ignFetch(params: Record<string, string>, extra: [string, string][] = []) {
+  let j = await ignTry(params, extra)
+  if (j) return j
+  // Le moteur IGN échoue parfois sur un point de départ/arrivée (zone piétonne, impasse…) :
+  // on demande au moteur simple où il raccroche ces points à la route, puis on réessaie avec.
+  const simple = await ignTry({ resource: 'bdtopo-osrm', start: params.start, end: params.end })
+  if (simple?.start && simple?.end) j = await ignTry({ ...params, start: simple.start, end: simple.end }, extra)
+  if (!j) { await new Promise((ok) => setTimeout(ok, 1500)); j = await ignTry(params, extra) }
+  if (!j) throw new Error(ECHEC)
   return j
 }
 
