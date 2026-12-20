@@ -27,7 +27,7 @@ export async function calculer(from: LngLat, to: LngLat, classe: Classe): Promis
 
 /** Lien Google Maps avec les sorties/ré-entrées comme étapes. */
 export function lienGoogleMaps(from: LngLat, to: LngLat, plan: Plan): string {
-  const etapes = plan.tickets.slice(1).map((t) => `${t.de.gare.lat},${t.de.gare.lon}`)
+  const etapes = plan.tickets.filter((t) => !t.barriere).slice(1).map((t) => `${t.de.gare.lat},${t.de.gare.lon}`)
   const u = new URL('https://www.google.com/maps/dir/')
   u.searchParams.set('api', '1')
   u.searchParams.set('origin', `${from[1]},${from[0]}`)

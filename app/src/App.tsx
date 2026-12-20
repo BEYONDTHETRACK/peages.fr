@@ -115,7 +115,7 @@ function PlanCard({ p, direct, checked, onSelect }: { p: Plan; direct: Plan; che
       <span className="plan-title">{p.titre}</span>
       <span className="plan-price">{euros(p.total)}{p.kmInconnus > 0 && <sup title="Une partie du trajet n'a pas encore de tarif">*</sup>}</span>
       <span className="plan-sub">
-        {p.id === 'direct' ? `${p.tickets.length} ticket${p.tickets.length > 1 ? 's' : ''}` : eco > 0.005 ? `−${euros(eco)} · ${p.arrets} arrêt${p.arrets > 1 ? 's' : ''}` : 'Pas mieux que direct'}
+        {p.id === 'direct' ? `${p.tickets.length} paiement${p.tickets.length > 1 ? 's' : ''}` : eco > 0.005 ? `−${euros(eco)} · ${p.arrets} arrêt${p.arrets > 1 ? 's' : ''}` : 'Pas mieux que direct'}
       </span>
     </button>
   )
@@ -127,11 +127,11 @@ function Etapes({ p }: { p: Plan }) {
       <h3>Où payer</h3>
       <ol>
         {p.tickets.map((t, i) => (
-          <li key={i} className={i > 0 && p.arrets ? 'cut' : ''}>
+          <li key={i} className={i > 0 && p.arrets && !t.barriere ? 'cut' : ''}>
             <span className="tk">{i + 1}</span>
             <div>
-              <strong>{t.de.gare.nom} → {t.a.gare.nom}</strong>
-              <small>{t.reseau}</small>
+              <strong>{t.barriere ? `Barrière de ${t.de.gare.nom.replace(/^Péage de /, '')}` : `${t.de.gare.nom} → ${t.a.gare.nom}`}</strong>
+              <small>{t.reseau}{t.barriere ? ' · prix fixe, sans ticket' : ''}</small>
             </div>
             <span className="tp">{euros(t.prix)}</span>
           </li>

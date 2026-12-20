@@ -5,7 +5,7 @@ import type { Classe } from './vehicles'
 
 /** Gare proche de l'itinéraire, avec sa position le long du trajet. */
 export interface Candidat { gare: Gare; at: number; dist: number; passe: boolean }
-export interface Ticket { de: Candidat; a: Candidat; reseau: string; prix: number }
+export interface Ticket { de: Candidat; a: Candidat; reseau: string; prix: number; barriere?: boolean }
 export interface Plan {
   id: 'direct' | 'equilibre' | 'economique'
   titre: string
@@ -23,6 +23,7 @@ const RAYON_CANDIDAT = 1500 // m : une gare d'échangeur peut être à plus d'1 
 const RAYON_PASSE = 120 // m : la route traverse la gare
 const SECONDES_PAR_ARRET = 240 // sortir, payer, reprendre un ticket
 const TOL_PEAGE = 600 // m de route à péage tolérés hors ticket (bretelles)
+const COUVERT_MAX = 20000 // m couverts au plus de chaque côté d'une barrière de système ouvert
 
 /** Sélectionne les gares utilisables le long de l'itinéraire, triées dans l'ordre du trajet. */
 export function candidats(r: RouteResult, gares: Gare[]): { list: Candidat[]; cum: number[] } {
@@ -45,17 +46,19 @@ function bboxOf(line: LngLat[]) {
 }
 
 /** Mètres de route à péage entre deux abscisses. */
-function tollMeters(r: RouteResult, cum: number[], a: number, b: number): number {
+function tollMeters(r: RouteResult, cum: number[], a: number, b: number, couvert: [number, number][] = []): number {
   let m = 0
   for (let i = 1; i < r.line.length; i++) {
     if (!r.tollMask[i]) continue
+    const mid = (cum[i - 1] + cum[i]) / 2
+    if (couvert.some(([x, y]) => mid >= x && mid <= y)) continue
     const lo = Math.max(a, cum[i - 1]), hi = Math.min(b, cum[i])
     if (hi > lo) m += hi - lo
   }
   return m
 }
 
-interface Edge { to: number; cost: number; prix: number; ticket?: Ticket; inconnuM: number; arret: boolean }
+interface Edge { to: number; cost: number; prix: number; ticket?: Ticket; barrieres?: Ticket[]; inconnuM: number; arret: boolean }
 
 /**
  * Optimisation multi-tickets : plus court chemin dans un graphe orienté acyclique.
@@ -68,17 +71,19 @@ export function optimiser(r: RouteResult, cands: Candidat[], cum: number[], rese
   const total = cum[cum.length - 1]
   const nodes = [{ at: 0 }, ...cands.map((c) => ({ at: c.at, c })), { at: total }] as { at: number; c?: Candidat }[]
   const N = nodes.length
+  // Barrières de système ouvert traversées : prix fixe, qui couvre le tronçon à péage autour.
+  const barrieres = barrieresOuvertes(r, cum, cands, reseaux, classe)
+  const couvert = barrieres.map((b) => b.tronçon)
   const edges: Edge[][] = Array.from({ length: N }, () => [])
   for (let i = 0; i < N; i++) {
     for (let j = i + 1; j < N; j++) {
       const a = nodes[i], b = nodes[j]
-      const tm = tollMeters(r, cum, a.at, b.at)
-      // Passage sans ticket : seulement si le tronçon est (presque) gratuit.
-      if (tm <= TOL_PEAGE) edges[i].push({ to: j, cost: 0, prix: 0, inconnuM: 0, arret: false })
-      else if (i === 0 || j === N - 1 || !a.c || !b.c) {
-        // Tronçon à péage sans gare connue à une extrémité : tarif inconnu.
-        edges[i].push({ to: j, cost: 0, prix: 0, inconnuM: tm, arret: false })
-      }
+      const tm = tollMeters(r, cum, a.at, b.at, couvert)
+      const bar = barrieres.filter((x) => (i === 0 ? x.c.at >= a.at : x.c.at > a.at) && x.c.at <= b.at)
+      const fixe = bar.reduce((s, x) => s + x.prix, 0)
+      const tks = bar.map((x) => ({ de: x.c, a: x.c, reseau: x.reseau, prix: x.prix, barriere: true }))
+      // Passage sans ticket : gratuit, ou tronçon sans tarif connu (pénalisé dans resoudre).
+      edges[i].push({ to: j, cost: fixe, prix: fixe, inconnuM: tm <= TOL_PEAGE ? 0 : tm, arret: false, barrieres: tks })
       if (!a.c || !b.c) continue
       for (const ra of a.c.gare.refs) {
         const rb = b.c.gare.refs.find((x) => x.r === ra.r)
@@ -86,7 +91,7 @@ export function optimiser(r: RouteResult, cands: Candidat[], cum: number[], rese
         if (!rb || !t) continue
         const p = prix(t, ra.i, rb.i, classe)
         if (p == null) continue
-        edges[i].push({ to: j, cost: p, prix: p, inconnuM: 0, arret: false, ticket: { de: a.c, a: b.c, reseau: t.reseau, prix: p } })
+        edges[i].push({ to: j, cost: p + fixe, prix: p + fixe, inconnuM: 0, arret: false, barrieres: tks, ticket: { de: a.c, a: b.c, reseau: t.reseau, prix: p } })
       }
     }
   }
@@ -130,9 +135,46 @@ function resoudre(nodes: { at: number; c?: Candidat }[], edges: Edge[][], penali
   let arrets = 0, inconnu = 0, totalPrix = 0, tempsPerdu = 0
   for (let k = N - 1; k > 0 && prev[k]; k = prev[k].from) {
     const e = prev[k]
-    if (e.ticket) { tickets.unshift(e.ticket); totalPrix += e.prix }
+    if (e.ticket) tickets.unshift(e.ticket)
+    if (e.barrieres?.length) tickets.unshift(...e.barrieres)
+    totalPrix += e.prix
     if (e.arret) { arrets++; tempsPerdu += SECONDES_PAR_ARRET + (2 * (nodes[e.from].c?.dist ?? 0)) / 13 }
     inconnu += e.inconnuM
   }
   return { tickets, total: Math.round(totalPrix * 100) / 100, arrets, tempsPerdu, kmInconnus: Math.round(inconnu / 100) / 10 }
+}
+
+/** Gares de système ouvert (prix fixe vers « Système Ouvert ») que la route traverse. */
+function barrieresOuvertes(r: RouteResult, cum: number[], cands: Candidat[], reseaux: Map<string, ReseauTarifs>, classe: Classe) {
+  const out: { c: Candidat; prix: number; reseau: string; tronçon: [number, number] }[] = []
+  for (const c of cands) {
+    if (!c.passe) continue
+    for (const ref of c.gare.refs) {
+      const t = reseaux.get(ref.r)
+      if (!t) continue
+      const so = t.gares.findIndex((g) => g.n === 'Système Ouvert')
+      if (so < 0) continue
+      const p = prix(t, ref.i, so, classe)
+      if (p == null) continue
+      const [lo, hi] = tronconAutour(r, cum, c.at)
+      // Le système ouvert s'arrête à la gare voisine (souvent le début d'un système fermé).
+      const avant = cands.filter((x) => x.at < c.at - 50).map((x) => x.at)
+      const apres = cands.filter((x) => x.at > c.at + 50).map((x) => x.at)
+      const g = Math.max(lo, c.at - COUVERT_MAX, avant.length ? Math.max(...avant) : -Infinity)
+      const d = Math.min(hi, c.at + COUVERT_MAX, apres.length ? Math.min(...apres) : Infinity)
+      out.push({ c, prix: p, reseau: t.reseau, tronçon: [g, d] })
+      break
+    }
+  }
+  return out
+}
+
+/** Tronçon à péage continu qui contient l'abscisse donnée. */
+function tronconAutour(r: RouteResult, cum: number[], at: number): [number, number] {
+  let k = cum.findIndex((x) => x >= at)
+  if (k < 1) k = 1
+  let lo = k, hi = k
+  while (lo > 1 && r.tollMask[lo - 1]) lo--
+  while (hi < r.line.length - 1 && r.tollMask[hi + 1]) hi++
+  return [cum[lo - 1], cum[hi]]
 }

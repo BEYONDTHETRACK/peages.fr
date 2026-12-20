@@ -43,4 +43,13 @@ describe('optimisation multi-tickets', () => {
     expect(plans[0].tickets.length).toBe(1)
     for (const p of plans) expect(p.total).toBeLessThanOrEqual(plans[0].total)
   })
+  it('compte la barrière ouverte de Fontaine (A36) et enchaîne avec le système fermé', () => {
+    const r = routeVia(['Fontaine Larivière', 'Péage de Saint-Maurice', "L'isle-sur-le-Doubs", 'Besançon Est', 'Dole'])
+    const { list, cum } = candidats(r, gares)
+    const [direct] = optimiser(r, list, cum, new Map([['aprr.json', aprr]]), 1)
+    const barriere = direct.tickets.find((t) => t.barriere)
+    expect(barriere?.de.gare.nom).toBe('Fontaine Larivière')
+    expect(direct.tickets.some((t) => !t.barriere)).toBe(true)
+    expect(direct.kmInconnus).toBeLessThan(20)
+  })
 })
