@@ -13,13 +13,14 @@ export interface Resultat {
 
 /** Calcule l'itinéraire, puis le prix direct et les plans multi-tickets. */
 export async function calculer(from: LngLat, to: LngLat, classe: Classe): Promise<Resultat> {
+  const sansP = route(from, to, { avoidTolls: true }).catch(() => null)
   const [r, gares, index] = await Promise.all([route(from, to), loadGares(), loadIndex()])
   const { list, cum } = candidats(r, gares)
   const utiles = new Set(list.flatMap((c) => c.gare.refs.map((x) => x.r)))
   const reseaux = new Map<string, ReseauTarifs>()
   await Promise.all(index.filter((m) => utiles.has(m.fichier)).map(async (m) => reseaux.set(m.fichier, await loadReseau(m.fichier))))
   const plans = optimiser(r, list, cum, reseaux, classe)
-  const sansPeage = r.tollMask.some(Boolean) ? await route(from, to, { avoidTolls: true }).catch(() => null) : null
+  const sansPeage = r.tollMask.some(Boolean) ? await sansP : null
   const dates = [...reseaux.values()].map((t) => t.date).sort()
   return { route: r, plans, sansPeage, dateTarifs: dates[dates.length - 1] ?? '' }
 }

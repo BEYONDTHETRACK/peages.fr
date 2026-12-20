@@ -51,7 +51,7 @@ export default function App() {
           <PlaceInput label="Arrivée" value={to} onChange={setTo} placeholder="Ville, adresse…" />
           <VehiclePicker v={v} onChange={setV} />
           <button type="button" className="primary" disabled={!pret || busy} onClick={go}>
-            {busy ? 'Calcul en cours…' : 'Calculer mon péage'}
+            {busy ? 'Calcul en cours… (jusqu\'à 30 s pour un long trajet)' : 'Calculer mon péage'}
           </button>
           {err && <p className="hint err" role="alert">{err}</p>}
         </section>
@@ -72,7 +72,7 @@ export default function App() {
                   ))}
                   {res.sansPeage && (
                     <div className="plan nopeage">
-                      <span className="plan-title">Sans péage</span>
+                      <span className="plan-title">Sans autoroute</span>
                       <span className="plan-price">{euros(0)}</span>
                       <span className="plan-sub">+{duree(Math.max(0, res.sansPeage.timeS - res.route.timeS))} · {km(res.sansPeage.distanceM)}</span>
                     </div>
@@ -102,7 +102,7 @@ export default function App() {
       </main>
 
       <footer>
-        <p>© peages.fr · Itinéraires BRouter · Cartes OpenFreeMap · Données © contributeurs OpenStreetMap (ODbL) · Adresses IGN Géoplateforme</p>
+        <p>© peages.fr · Itinéraires IGN Géoplateforme · Cartes OpenFreeMap · Données © contributeurs OpenStreetMap (ODbL) · Adresses IGN Géoplateforme</p>
       </footer>
     </div>
   )
