@@ -68,3 +68,4 @@ footer { text-align: center; font-size: .75rem; color: var(--gris); padding: 16p
 .gate .card { width: 100%; max-width: 380px; }
 .gate h1 { margin-top: 16px; }
 .gate p { color: var(--gris); }
+footer .version { opacity: .7; font-size: .8em; margin-bottom: .25rem }

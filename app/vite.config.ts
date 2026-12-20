@@ -2,7 +2,13 @@ import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const VERSION = {
+  sha: (process.env.GITHUB_SHA || 'local').slice(0, 7),
+  date: new Date().toISOString(),
+}
+
 export default defineConfig({
+  define: { __VERSION__: JSON.stringify(VERSION) },
   // Adresse GitHub Pages par défaut : https://beyondthetrack.github.io/peages.fr/ (BASE_PATH=/peages.fr/).
   // Avec un domaine personnalisé, laisser BASE_PATH vide.
   base: process.env.BASE_PATH || '/',

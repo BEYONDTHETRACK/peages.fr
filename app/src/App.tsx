@@ -102,6 +102,7 @@ export default function App() {
       </main>
 
       <footer>
+        <p className="version">Version {__VERSION__.sha} · mise en ligne le {new Date(__VERSION__.date).toLocaleString('fr-FR', { timeZone: 'Europe/Paris', dateStyle: 'short', timeStyle: 'short' })}</p>
         <p>© peages.fr · Itinéraires IGN Géoplateforme · Cartes OpenFreeMap · Données © contributeurs OpenStreetMap (ODbL) · Adresses IGN Géoplateforme</p>
       </footer>
     </div>
