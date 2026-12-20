@@ -15,11 +15,56 @@ const BROUTER = import.meta.env.VITE_BROUTER_URL || 'https://brouter.de/brouter'
 
 /** Au-delà de cette distance à vol d'oiseau, le serveur BRouter public refuse souvent le calcul. */
 const LEG_MAX_M = 180_000
+const IGN = 'https://data.geopf.fr/navigation/itineraire'
 
+/**
+ * Itinéraire. Par défaut : service IGN Géoplateforme (BD TOPO), qui marque chaque tronçon
+ * « A péage » ou « Libre ». VITE_ROUTER=brouter pour revenir à BRouter.
+ * Sans péage : IGN en interdisant les autoroutes (approximation : quelques autoroutes gratuites sont évitées aussi).
+ */
 export async function route(from: LngLat, to: LngLat, opts: { avoidTolls?: boolean } = {}): Promise<RouteResult> {
-  let points: LngLat[] = [from, to]
-  if (haversine(from, to) > LEG_MAX_M) points = await viaPoints(from, to, !!opts.avoidTolls)
-  return brouter(points, !!opts.avoidTolls)
+  if (import.meta.env.VITE_ROUTER === 'brouter') {
+    let points: LngLat[] = [from, to]
+    if (haversine(from, to) > LEG_MAX_M) points = await viaPoints(from, to, !!opts.avoidTolls)
+    return brouter(points, !!opts.avoidTolls)
+  }
+  return opts.avoidTolls ? ignSansAutoroute(from, to) : ignPeages(from, to)
+}
+
+async function ignFetch(params: Record<string, string>, extra: [string, string][] = []) {
+  const u = new URL(IGN)
+  u.search = new URLSearchParams({ profile: 'car', optimization: 'fastest', geometryFormat: 'geojson', getBbox: 'false', ...params }).toString()
+  for (const [k, v] of extra) u.searchParams.append(k, v)
+  const r = await fetch(u)
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok || !j.geometry) throw new Error(`Calcul d'itinéraire impossible pour le moment${j.message ? ' : ' + j.message : ''}. Réessayez dans un instant.`)
+  return j
+}
+
+async function ignPeages(from: LngLat, to: LngLat): Promise<RouteResult> {
+  const j = await ignFetch(
+    { resource: 'bdtopo-pgr', getSteps: 'true', start: `${from[0]},${from[1]}`, end: `${to[0]},${to[1]}` },
+    [['waysAttributes', 'acces_vehicule_leger']],
+  )
+  const line: LngLat[] = []
+  const tollMask: boolean[] = []
+  for (const portion of j.portions ?? []) {
+    for (const st of portion.steps ?? []) {
+      const toll = st.attributes?.acces_vehicule_leger === 'A péage'
+      for (const c of st.geometry?.coordinates ?? []) { line.push([c[0], c[1]]); tollMask.push(toll) }
+    }
+  }
+  if (line.length < 2) { line.splice(0, line.length, ...j.geometry.coordinates); tollMask.splice(0, tollMask.length, ...line.map(() => false)) }
+  return { line, distanceM: j.distance, timeS: j.duration, tollMask, tollNodes: [] }
+}
+
+async function ignSansAutoroute(from: LngLat, to: LngLat): Promise<RouteResult> {
+  const j = await ignFetch(
+    { resource: 'bdtopo-osrm', getSteps: 'false', start: `${from[0]},${from[1]}`, end: `${to[0]},${to[1]}`,
+      constraints: JSON.stringify({ constraintType: 'banned', key: 'waytype', operator: '=', value: 'autoroute' }) },
+  )
+  const line: LngLat[] = j.geometry.coordinates
+  return { line, distanceM: j.distance, timeS: j.duration, tollMask: line.map(() => false), tollNodes: [] }
 }
 
 /**
@@ -34,7 +79,7 @@ async function viaPoints(from: LngLat, to: LngLat, avoidTolls: boolean): Promise
   }).toString()
   if (avoidTolls) u.searchParams.set('constraints', JSON.stringify({ constraintType: 'banned', key: 'waytype', operator: '=', value: 'autoroute' }))
   const r = await fetch(u)
-  if (!r.ok) throw new Error(`Calcul d'itinéraire impossible pour le moment (IGN ${r.status}). Réessayez dans un instant.`)
+  if (!r.ok) throw new Error(`Calcul d'itinéraire impossible pour le moment (IGN ${r.status}).`)
   const line: LngLat[] = (await r.json()).geometry.coordinates
   const pts: LngLat[] = [from]
   let acc = 0
