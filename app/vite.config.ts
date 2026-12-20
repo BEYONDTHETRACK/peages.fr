@@ -3,6 +3,8 @@ import { defineConfig } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 const VERSION = {
+  // v1.0.N : N = numéro de la publication GitHub Actions (augmente à chaque mise en prod).
+  numero: process.env.NUMERO_VERSION ? `v1.0.${process.env.NUMERO_VERSION}` : 'dev',
   sha: (process.env.GITHUB_SHA || 'local').slice(0, 7),
   date: new Date().toISOString(),
 }
@@ -35,7 +37,11 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png}'],
-        runtimeCaching: [{ urlPattern: /\/data\/.*\.json$/, handler: 'StaleWhileRevalidate', options: { cacheName: 'tarifs' } }],
+        // Nouvelle version active dès l'ouverture suivante, anciennes versions effacées.
+        skipWaiting: true,
+        clientsClaim: true,
+        cleanupOutdatedCaches: true,
+        runtimeCaching: [{ urlPattern: /\/data\/.*\.json$/, handler: 'NetworkFirst', options: { cacheName: 'tarifs', networkTimeoutSeconds: 4 } }],
       },
     }),
   ],

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -32,6 +33,7 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /peages.fr/
+          NUMERO_VERSION: ${{ github.run_number }}
       - run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -43,5 +45,18 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Tant que Settings → Pages → Source n'est pas sur « GitHub Actions », GitHub publie aussi
+      # une page générée depuis le README à chaque push. On attend qu'elle soit passée pour publier l'app en dernier.
+      - name: Attendre la publication automatique du README
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 30); do
+            s=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&per_page=20" \
+              --jq '[.workflow_runs[] | select(.name == "pages build and deployment")][0].status // "aucune"')
+            echo "publication README : $s"
+            if [ "$s" = "completed" ] || { [ "$s" = "aucune" ] && [ "$i" -gt 3 ]; }; then break; fi
+            sleep 10
+          done
       - id: deployment
         uses: actions/deploy-pages@v4
