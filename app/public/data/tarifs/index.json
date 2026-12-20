@@ -1,0 +1,37 @@
+[
+ {
+  "reseau": "ASF",
+  "fichier": "asf.json",
+  "date": "2026-06-01",
+  "gares": 214,
+  "trajets": 2054
+ },
+ {
+  "reseau": "Escota",
+  "fichier": "escota.json",
+  "date": "2026-02-01",
+  "gares": 44,
+  "trajets": 141
+ },
+ {
+  "reseau": "Cofiroute/Arcour",
+  "fichier": "cofiroute-arcour.json",
+  "date": "2026-02-01",
+  "gares": 252,
+  "trajets": 11004
+ },
+ {
+  "reseau": "APRR",
+  "fichier": "aprr.json",
+  "date": "2026-02-01",
+  "gares": 177,
+  "trajets": 21505
+ },
+ {
+  "reseau": "AREA",
+  "fichier": "area.json",
+  "date": "2026-02-01",
+  "gares": 51,
+  "trajets": 955
+ }
+]
