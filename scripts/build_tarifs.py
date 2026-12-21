@@ -55,7 +55,7 @@ if barrieres:
             g = next((v for k, v in A79.items() if k in nom), None)
             if g: ajoute('A79 flux libre', date, g, 'Système Ouvert', c, prix)
             continue
-        if 'réduit' in nom or reseau.startswith(('A150', 'Tunnel', 'A75', 'Pont')): continue
+        if 'réduit' in nom or reseau.startswith(('A150', 'Tunnel', 'A75', 'Pont', 'Périphérique'))  # hors autoroute ou sans position OSM : plus tard: continue
         if r['groupe_euro'] and r['groupe_euro'] != 'NON MODULÉ': continue
         if reseau == 'A63 Landes':
             for g in ATLANDES: ajoute('Atlandes', date, g, 'Système Ouvert', c, prix)
