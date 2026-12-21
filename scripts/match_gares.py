@@ -26,7 +26,8 @@ OPS = {  # réseau tarifaire -> opérateurs OSM compatibles
 # Gares de grille dont le nom diffère de la barrière OSM (vérifié sur carte).
 ALIAS = {
     'A40 Autoroute Blanche': {'SCIENTRIER': 'Péage de Nangy'},
-    'ASF': {'ST GEOURS DE MAREMNE': 'Péage de Bénesse-Maremne'},
+    'ASF': {'BENESSE': 'Péage de Bénesse-Maremne'},
+    'A79 flux libre': {k: k for k in ('Deux-Chaises', 'Le Montet', 'Montbeugny', 'Molinet')},
 }
 STOP = {'ENTREE', 'SORTIE', 'F', 'PEAGE', 'DE', 'DU', 'DES', 'LA', 'LE', 'LES', 'L', 'D', 'BARRIERE', 'GARE', 'ET', 'SUR', 'EN', 'A', 'AU', 'AUX', 'PV', 'BPV', 'ECHANGEUR'}
 ABBR = {'ST': 'SAINT', 'STE': 'SAINTE', 'GD': 'GRAND', 'FAL': 'FALLAVIER', 'N': 'NORD', 'S': 'SUD', 'E': 'EST', 'O': 'OUEST', 'C': 'CENTRE', 'CTRE': 'CENTRE', 'LIM': 'LIMITE', 'CONC': 'CONCESSION'}
@@ -94,6 +95,9 @@ for e in osm:
         if not e['tok']: continue
         clusters.append({'tok': e['tok'], 'op': e['op'], 'ref': e['ref'], 'name': e['t'].get('name') or e['ref'], 'pts': [e], 'refs': [], 'hw': e['hw']})
 
+J2 = [j for j in json.load(open(junc_path))] if junc_path else []
+for j in J2: j['tok'] = norm(j['t'].get('name') or '')
+
 report = {}
 for meta in index:
     r = meta['reseau']; t = json.load(open(f"{tar_dir}/{meta['fichier']}"))
@@ -104,11 +108,16 @@ for meta in index:
         alias = ALIAS.get(r, {}).get(name)
         if alias:
             c = next((c for c in clusters if c['name'] == alias), None)
+            if not c:  # portique de flux libre : position de l'échangeur OSM du même nom
+                j = next((j for j in J2 if (j['t'].get('name') or '') == alias and j.get('lat') is not None), None)
+                if j:
+                    c = {'tok': norm(alias), 'op': '', 'ref': '', 'name': alias, 'pts': [j], 'refs': [], 'hw': ''}
+                    clusters.append(c)
             if c:
                 c['refs'].append({'r': meta['fichier'], 'i': i}); ok += 1; continue
         best, bs = None, 0
         for c in clusters:
-            opok = c['op'] in OPS[r] or c['op'] == ''
+            opok = r not in OPS or c['op'] in OPS[r] or c['op'] == ''
             if code and c['ref'] == code and opok and r == 'AREA':
                 best, bs = c, 2; break
             s = max(score(tk, c['tok']) for tk in toks)
@@ -122,8 +131,6 @@ for meta in index:
 
 # 2e passe (gares non trouvées) : même autoroute, ressemblance plus souple ;
 # 3e passe : nom d'échangeur OSM proche des gares déjà trouvées sur la même autoroute.
-J2 = [j for j in json.load(open(junc_path))] if junc_path else []
-for j in J2: j['tok'] = norm(j['t'].get('name') or '')
 for meta in index:
     r = meta['reseau']; t = json.load(open(f"{tar_dir}/{meta['fichier']}"))
     found = {ref['i'] for c in clusters for ref in c['refs'] if ref['r'] == meta['fichier']}

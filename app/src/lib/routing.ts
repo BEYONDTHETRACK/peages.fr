@@ -49,7 +49,12 @@ async function ignFetch(params: Record<string, string>, extra: [string, string][
   // on demande au moteur simple où il raccroche ces points à la route, puis on réessaie avec.
   const simple = await ignTry({ resource: 'bdtopo-osrm', start: params.start, end: params.end })
   if (simple?.start && simple?.end) j = await ignTry({ ...params, start: simple.start, end: simple.end }, extra)
-  if (!j) { await new Promise((ok) => setTimeout(ok, 1500)); j = await ignTry(params, extra) }
+  // Dernier recours : décaler légèrement le départ puis l'arrivée (~800 m), le temps que l'IGN trouve un chemin.
+  const decale = (p: string, dx: number, dy: number) => { const [x, y] = p.split(',').map(Number); return `${(x + dx).toFixed(6)},${(y + dy).toFixed(6)}` }
+  for (const [dx, dy] of [[0.01, 0], [-0.01, 0], [0, 0.007], [0, -0.007]]) {
+    if (j) break
+    j = (await ignTry({ ...params, start: decale(params.start, dx, dy) }, extra)) ?? (await ignTry({ ...params, end: decale(params.end, dx, dy) }, extra))
+  }
   if (!j) throw new Error(ECHEC)
   return j
 }

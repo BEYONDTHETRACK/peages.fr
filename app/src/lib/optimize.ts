@@ -172,10 +172,8 @@ function barrieresOuvertes(r: RouteResult, cum: number[], cands: Candidat[], res
     for (const ref of c.gare.refs) {
       const t = reseaux.get(ref.r)
       if (!t) continue
-      const so = t.gares.findIndex((g) => g.n === 'Système Ouvert')
-      let p = so >= 0 ? prix(t, ref.i, so, classe) : null
-      // Barrière décrite dans la grille comme un trajet entre deux noms d'une même gare (ex. Bénesse ↔ Saint-Geours, A63).
-      if (p == null) for (const autre of c.gare.refs) if (autre.r === ref.r && autre.i !== ref.i) p ??= prix(t, ref.i, autre.i, classe)
+      const so = t.gares.findIndex((g) => g.n === (ete() && t.gares.some((x) => x.n === 'Système Ouvert (été)') ? 'Système Ouvert (été)' : 'Système Ouvert'))
+      const p = so >= 0 ? prix(t, ref.i, so, classe) : null
       if (p == null) continue
       const [lo, hi] = tronconAutour(r, cum, c.at)
       // Le système ouvert s'arrête à la gare voisine (souvent le début d'un système fermé).
@@ -209,3 +207,10 @@ function estOuverte(c: Candidat, reseaux: Map<string, ReseauTarifs>): boolean {
     return so >= 0 && t!.p[`${ref.i},${so}`] != null
   })
 }
+
+/** Saison haute du viaduc de Millau : du 15 juin au 15 septembre. */
+function ete(d = new Date()): boolean {
+  const md = (d.getMonth() + 1) * 100 + d.getDate()
+  return md >= 615 && md <= 915
+}
+
